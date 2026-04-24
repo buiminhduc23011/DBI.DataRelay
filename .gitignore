@@ -1,0 +1,15 @@
+bin/
+obj/
+.vs/
+.vscode/
+*.user
+*.suo
+*.log
+*.nupkg
+*.snupkg
+artifacts/
+publish/
+appsettings.Development.json
+.env
+node_modules/
+dist/

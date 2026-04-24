@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DbiPackageVersion Condition="'$(DbiPackageVersion)' == ''">0.1.0</DbiPackageVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.5" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(UseLocalDbiRuntime)' == 'true'">
+    <ProjectReference Include="..\..\..\DBI\DBI.Server\src\DBI.Core\DBI.Core.csproj" />
+    <ProjectReference Include="..\..\..\DBI\DBI.Server\src\DBI.Runtime\DBI.Runtime.csproj" />
+    <ProjectReference Include="..\..\..\DBI\DBI.Server\src\DBI.Drivers\DBI.Drivers.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(UseLocalDbiRuntime)' != 'true'">
+    <PackageReference Include="DBI.Core" Version="$(DbiPackageVersion)" />
+    <PackageReference Include="DBI.Runtime" Version="$(DbiPackageVersion)" />
+    <PackageReference Include="DBI.Drivers" Version="$(DbiPackageVersion)" />
+  </ItemGroup>
+
+</Project>
