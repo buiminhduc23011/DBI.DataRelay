@@ -26,3 +26,10 @@ public sealed record DataTransferDto(
 public sealed record SaveProjectResponse(string FilePath);
 
 public sealed record ImportProjectRequest(ProjectConfig Project);
+
+public sealed record LogEntryDto(
+    string Timestamp,
+    string Type,
+    string Source,
+    string Message
+);

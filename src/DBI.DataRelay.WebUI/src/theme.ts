@@ -1,5 +1,44 @@
 import { theme, type ThemeConfig } from 'antd';
 
+export const dbiLightTheme: ThemeConfig = {
+  algorithm: theme.defaultAlgorithm,
+  token: {
+    colorPrimary: '#1668dc',
+    colorInfo: '#0891b2',
+    colorSuccess: '#16a34a',
+    colorWarning: '#d97706',
+    colorError: '#dc2626',
+    colorBgLayout: '#f3f4f6',
+    colorBgContainer: '#ffffff',
+    colorBgElevated: '#ffffff',
+    colorBorder: '#d9dee8',
+    colorBorderSecondary: '#e5e7eb',
+    borderRadius: 6,
+    fontSize: 14,
+    fontFamily: "'Segoe UI', sans-serif",
+  },
+  components: {
+    Layout: {
+      headerBg: '#ffffff',
+      siderBg: '#f8fafc',
+      bodyBg: '#f3f4f6',
+    },
+    Table: {
+      headerBg: '#f8fafc',
+      rowHoverBg: '#eef6ff',
+      borderColor: '#e5e7eb',
+      cellPaddingBlockSM: 8,
+    },
+    Card: {
+      colorBgContainer: '#ffffff',
+    },
+    Modal: {
+      contentBg: '#ffffff',
+      headerBg: '#ffffff',
+    },
+  },
+};
+
 export const dbiDarkTheme: ThemeConfig = {
   algorithm: theme.darkAlgorithm,
   token: {

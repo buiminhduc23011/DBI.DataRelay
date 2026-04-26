@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Allotment } from 'allotment';
+import 'allotment/dist/style.css';
 import {
   Badge,
   Button,
-  Card,
   App as AntAppContext,
+  Dropdown,
   Empty,
   Form,
   Input,
@@ -19,25 +21,37 @@ import {
   Tooltip,
   Typography,
   Upload,
+  type MenuProps,
   type TableColumnsType,
 } from 'antd';
 import {
   ApiOutlined,
   ArrowRightOutlined,
-  CloudUploadOutlined,
+  DashboardOutlined,
   DeleteOutlined,
+  DownOutlined,
   EditOutlined,
-  FileTextOutlined,
+  ExportOutlined,
+  FileAddOutlined,
   FolderOpenOutlined,
+  ImportOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
   PlusOutlined,
   ReloadOutlined,
   SaveOutlined,
+  SettingOutlined,
   SwapOutlined,
-  TableOutlined,
+  TagsOutlined,
+  ClusterOutlined,
+  CodeOutlined,
 } from '@ant-design/icons';
-import { api, apiErrorMessage } from './api';
+import { api, apiErrorMessage, projectApi } from './api';
+import { DetailPane } from './components/detail/DetailPane';
+import { EventLogTable } from './components/eventlog/EventLogTable';
+import { TagListTable } from './components/taglist/TagListTable';
+import { ProjectTree } from './components/tree/ProjectTree';
+import { useProjectStore } from './stores/projectStore';
 import type {
   DataTransferDto,
   FlatTag,
@@ -45,17 +59,9 @@ import type {
   RuntimeStatusDto,
 } from './types';
 
-const { Text, Title } = Typography;
+const { Text } = Typography;
 
-const emptyProject: ProjectConfig = {
-  projectName: 'DBI DataRelay Project',
-  channels: [],
-  alarmDefinitions: [],
-  derivedTags: [],
-  dataTransfers: [],
-};
-
-type TabKey = 'dashboard' | 'transfers' | 'tags' | 'project';
+type TabKey = 'dashboard' | 'configuration' | 'datatransfer';
 
 function flattenTags(project: ProjectConfig | null): FlatTag[] {
   if (!project?.channels) return [];
@@ -88,7 +94,7 @@ function statusBadge(status: RuntimeStatusDto | null) {
     <Badge
       className={running ? 'status-running' : undefined}
       status={running ? 'processing' : 'default'}
-      text={running ? 'Running' : 'Stopped'}
+      text={running ? 'Runtime Running' : 'Runtime Stopped'}
     />
   );
 }
@@ -163,15 +169,18 @@ export function DashboardApp() {
   const [project, setProject] = useState<ProjectConfig | null>(null);
   const [rules, setRules] = useState<DataTransferDto[]>([]);
   const [loading, setLoading] = useState(false);
-  const [projectJson, setProjectJson] = useState('');
   const [ruleModalOpen, setRuleModalOpen] = useState(false);
   const [editingRule, setEditingRule] = useState<DataTransferDto | null>(null);
   const [submittingRule, setSubmittingRule] = useState(false);
   const [form] = Form.useForm();
+  const configProject = useProjectStore(state => state.project);
+  const setConfigProject = useProjectStore(state => state.setProject);
 
-  const tags = useMemo(() => flattenTags(project), [project]);
-  const channelCount = project?.channels?.length ?? 0;
-  const deviceCount = project?.channels?.reduce((sum, ch) => sum + (ch.devices?.length ?? 0), 0) ?? 0;
+  const activeProject = configProject ?? project;
+  const configurationDisabled = Boolean(status?.isRunning);
+  const tags = useMemo(() => flattenTags(activeProject), [activeProject]);
+  const channelCount = activeProject?.channels?.length ?? 0;
+  const deviceCount = activeProject?.channels?.reduce((sum, ch) => sum + (ch.devices?.length ?? 0), 0) ?? 0;
   const activeRuleCount = rules.filter(rule => rule.enabled).length;
 
   const loadAll = useCallback(async () => {
@@ -184,14 +193,20 @@ export function DashboardApp() {
       ]);
       setStatus(nextStatus);
       setProject(nextProject);
-      setProjectJson(JSON.stringify(nextProject, null, 2));
+      setConfigProject(nextProject);
       setRules(nextRules);
     } catch (error) {
       message.error(apiErrorMessage(error));
     } finally {
       setLoading(false);
     }
-  }, [message]);
+  }, [message, setConfigProject]);
+
+  useEffect(() => {
+    if (configProject) {
+      setProject(configProject);
+    }
+  }, [configProject]);
 
   useEffect(() => {
     loadAll();
@@ -229,6 +244,25 @@ export function DashboardApp() {
     }
   };
 
+  const handleNewProject = () => {
+    Modal.confirm({
+      title: 'New Project',
+      content: 'Create a new empty project? Current unsaved changes will be replaced.',
+      okText: 'New Project',
+      onOk: async () => {
+        try {
+          const nextProject = await projectApi.newProject();
+          setProject(nextProject);
+          setConfigProject(nextProject);
+          setRules([]);
+          message.success('New project created');
+        } catch (error) {
+          message.error(apiErrorMessage(error));
+        }
+      },
+    });
+  };
+
   const handleStart = async () => {
     try {
       await api.start();
@@ -249,27 +283,20 @@ export function DashboardApp() {
     }
   };
 
-  const handleApplyJson = async () => {
+  const handleExportProject = async () => {
     try {
-      const parsed = JSON.parse(projectJson) as ProjectConfig;
-      await api.importProject(parsed);
-      await loadAll();
-      message.success('Project applied');
+      const blob = await projectApi.exportProject();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'DBI_DataRelay_Project.json';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
     } catch (error) {
       message.error(apiErrorMessage(error));
     }
-  };
-
-  const handleExportProject = () => {
-    const blob = new Blob([projectJson || JSON.stringify(project ?? emptyProject, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'DBI_DataRelay_Project.json';
-    link.click();
-    URL.revokeObjectURL(url);
   };
 
   const openCreateRule = () => {
@@ -407,30 +434,63 @@ export function DashboardApp() {
     },
   ];
 
-  const tagColumns: TableColumnsType<FlatTag> = [
-    { title: 'Path', dataIndex: 'path', ellipsis: true, render: (path: string) => <Text code>{path}</Text> },
-    { title: 'Protocol', dataIndex: 'protocol', width: 130, render: (value: string) => <Tag color="blue">{value}</Tag> },
-    { title: 'Address', dataIndex: 'address', width: 140 },
-    { title: 'Data Type', dataIndex: 'dataType', width: 110 },
-    { title: 'Poll', dataIndex: 'pollingInterval', width: 90, render: (value: number) => `${value} ms` },
-  ];
-
   const uploadProps = {
     showUploadList: false,
     accept: '.json,application/json',
     beforeUpload: async (file: File) => {
-      try {
-        const text = await file.text();
-        const parsed = JSON.parse(text) as ProjectConfig;
-        await api.importProject(parsed);
-        await loadAll();
-        message.success('Project imported');
-      } catch (error) {
-        message.error(apiErrorMessage(error));
-      }
+      Modal.confirm({
+        title: 'Import Project',
+        content: `Import "${file.name}" and replace the current project configuration?`,
+        okText: 'Import',
+        onOk: async () => {
+          try {
+            const nextProject = await projectApi.importProjectFile(file);
+            setProject(nextProject);
+            setConfigProject(nextProject);
+            await loadAll();
+            message.success('Project imported');
+          } catch (error) {
+            message.error(apiErrorMessage(error));
+          }
+        },
+      });
       return false;
     },
   };
+
+  const projectMenuItems: MenuProps['items'] = [
+    {
+      key: 'new',
+      icon: <FileAddOutlined />,
+      label: 'New Project',
+      disabled: configurationDisabled,
+      onClick: handleNewProject,
+    },
+    {
+      key: 'import',
+      icon: <ImportOutlined />,
+      disabled: configurationDisabled,
+      label: (
+        <Upload {...uploadProps}>
+          <div>Import JSON...</div>
+        </Upload>
+      ),
+    },
+    {
+      key: 'export',
+      icon: <ExportOutlined />,
+      label: 'Export as JSON',
+      onClick: handleExportProject,
+    },
+    { type: 'divider' },
+    {
+      key: 'load',
+      icon: <FolderOpenOutlined />,
+      label: 'Revert from disk',
+      disabled: configurationDisabled,
+      onClick: handleLoadProject,
+    },
+  ];
 
   return (
     <Layout className="app-shell">
@@ -441,19 +501,39 @@ export function DashboardApp() {
             <Text strong style={{ fontSize: 16 }}>DBI DataRelay</Text>
             <div className="muted" style={{ fontSize: 12 }}>Runtime node</div>
           </div>
-          <Tag style={{ marginLeft: 8 }}>{statusBadge(status)}</Tag>
         </Space>
-        <Space wrap>
+        <Space size={6} wrap>
+          <Button
+            size="small"
+            type="primary"
+            icon={<PlayCircleOutlined />}
+            disabled={Boolean(status?.isRunning)}
+            onClick={handleStart}
+            style={{ background: status?.isRunning ? undefined : '#15803d' }}
+          >
+            Start
+          </Button>
+          <Button
+            size="small"
+            danger
+            icon={<PauseCircleOutlined />}
+            disabled={!status?.isRunning}
+            onClick={handleStop}
+          >
+            Stop
+          </Button>
+          <span className="header-separator" />
+          <Dropdown menu={{ items: projectMenuItems }} placement="bottomRight" arrow>
+            <Button size="small" loading={loading}>
+              Project <DownOutlined />
+            </Button>
+          </Dropdown>
+          <Button size="small" type="primary" icon={<SaveOutlined />} onClick={handleSaveProject}>
+            Save
+          </Button>
           <Tooltip title="Refresh">
-            <Button icon={<ReloadOutlined />} onClick={loadAll} loading={loading} />
+            <Button size="small" icon={<ReloadOutlined />} onClick={loadAll} loading={loading} />
           </Tooltip>
-          <Button icon={<FolderOpenOutlined />} onClick={handleLoadProject}>Load</Button>
-          <Button icon={<SaveOutlined />} onClick={handleSaveProject}>Save</Button>
-          {status?.isRunning ? (
-            <Button danger icon={<PauseCircleOutlined />} onClick={handleStop}>Stop</Button>
-          ) : (
-            <Button type="primary" icon={<PlayCircleOutlined />} onClick={handleStart}>Start</Button>
-          )}
         </Space>
       </header>
 
@@ -464,10 +544,9 @@ export function DashboardApp() {
           size="small"
           style={{ marginBottom: 0 }}
           items={[
-            { key: 'dashboard', label: <span><ApiOutlined /> Dashboard</span> },
-            { key: 'transfers', label: <span><SwapOutlined /> Data Transfer</span> },
-            { key: 'tags', label: <span><TableOutlined /> Tags</span> },
-            { key: 'project', label: <span><FileTextOutlined /> Project</span> },
+            { key: 'dashboard', label: <span><DashboardOutlined /> Dashboard</span> },
+            { key: 'configuration', label: <span><SettingOutlined /> Configuration</span> },
+            { key: 'datatransfer', label: <span><SwapOutlined /> Data Transfer</span> },
           ]}
         />
       </div>
@@ -505,7 +584,46 @@ export function DashboardApp() {
           </div>
         )}
 
-        {activeTab === 'transfers' && (
+        {activeTab === 'configuration' && (
+          <div className="configuration-workspace">
+            <Allotment defaultSizes={[280, 1160]}>
+              <Allotment.Pane minSize={220} preferredSize={280}>
+                <aside className="configuration-tree">
+                  <ProjectTree disabled={configurationDisabled} />
+                </aside>
+              </Allotment.Pane>
+              <Allotment.Pane minSize={620}>
+                <main className="configuration-main">
+                  <Allotment vertical defaultSizes={[72, 28]}>
+                    <Allotment.Pane minSize={260}>
+                      <div className="configuration-top">
+                        <Allotment defaultSizes={[68, 32]}>
+                          <Allotment.Pane minSize={360}>
+                            <section className="configuration-tags">
+                              <TagListTable disabled={configurationDisabled} />
+                            </section>
+                          </Allotment.Pane>
+                          <Allotment.Pane minSize={280} preferredSize={380}>
+                            <section className="configuration-detail">
+                              <DetailPane disabled={configurationDisabled} />
+                            </section>
+                          </Allotment.Pane>
+                        </Allotment>
+                      </div>
+                    </Allotment.Pane>
+                    <Allotment.Pane minSize={120} preferredSize={220}>
+                      <section className="configuration-log">
+                        <EventLogTable />
+                      </section>
+                    </Allotment.Pane>
+                  </Allotment>
+                </main>
+              </Allotment.Pane>
+            </Allotment>
+          </div>
+        )}
+
+        {activeTab === 'datatransfer' && (
           <div className="page">
             <div className="panel">
               <div className="panel-head">
@@ -531,63 +649,6 @@ export function DashboardApp() {
                 />
               </div>
             </div>
-          </div>
-        )}
-
-        {activeTab === 'tags' && (
-          <div className="page">
-            <div className="panel">
-              <div className="panel-head">
-                <Space>
-                  <TableOutlined style={{ color: '#38bdf8' }} />
-                  <Text strong>Tags</Text>
-                  <Text type="secondary">({tags.length})</Text>
-                </Space>
-                <Button icon={<ReloadOutlined />} onClick={loadAll} loading={loading} />
-              </div>
-              <div className="panel-body">
-                <Table
-                  rowKey="key"
-                  size="small"
-                  loading={loading}
-                  dataSource={tags}
-                  columns={tagColumns}
-                  pagination={{ pageSize: 24, hideOnSinglePage: true }}
-                  locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No tags loaded" /> }}
-                />
-              </div>
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'project' && (
-          <div className="page">
-            <Card
-              className="panel"
-              title={<Space><FileTextOutlined /> Project JSON</Space>}
-              extra={
-                <Space>
-                  <Upload {...uploadProps}>
-                    <Button icon={<CloudUploadOutlined />}>Import</Button>
-                  </Upload>
-                  <Button onClick={handleExportProject}>Export</Button>
-                  <Button type="primary" onClick={handleApplyJson}>Apply</Button>
-                </Space>
-              }
-            >
-              <Space direction="vertical" style={{ width: '100%' }} size={12}>
-                <Space direction="vertical" size={2}>
-                  <Title level={5} style={{ margin: 0 }}>{project?.projectName ?? 'No project'}</Title>
-                  <Text type="secondary">{status?.projectFilePath}</Text>
-                </Space>
-                <Input.TextArea
-                  className="json-editor"
-                  value={projectJson}
-                  onChange={event => setProjectJson(event.target.value)}
-                  spellCheck={false}
-                />
-              </Space>
-            </Card>
           </div>
         )}
       </Layout.Content>
@@ -650,7 +711,34 @@ export function DashboardApp() {
             <Input maxLength={200} />
           </Form.Item>
         </Form>
-      </Modal>
+        </Modal>
+      <footer className="app-status-bar">
+        <Space size={16} className="status-left">
+          <span className="status-item">
+            <TagsOutlined style={{ marginRight: 4 }} />
+            Tags: {status?.totalTags ?? 0}
+          </span>
+          <span className="status-item">
+            <ClusterOutlined style={{ marginRight: 4 }} />
+            Connected Devices: {status?.connectedDevices ?? 0}
+          </span>
+          <span className="status-item">
+            Project: {status?.projectFilePath ?? '-'}
+          </span>
+        </Space>
+        <Space size={10} className="status-right" split={<span className="status-split">|</span>}>
+          <span className="runtime-inline-status">
+            <span className={status?.isRunning ? 'runtime-dot running' : 'runtime-dot'} />
+            Runtime {status?.isRunning ? 'Running' : 'Stopped'}
+          </span>
+          <Tooltip title="DBI DataRelay">
+            <span className="status-item">
+              <CodeOutlined style={{ marginRight: 4 }} />
+              DBI DataRelay
+            </span>
+          </Tooltip>
+        </Space>
+      </footer>
     </Layout>
   );
 }
