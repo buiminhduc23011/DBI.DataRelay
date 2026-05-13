@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Badge, Button, Empty, Popconfirm, Space, Steps, Tooltip, Tree, Typography, message } from 'antd';
+import { Badge, Button, Empty, Popconfirm, Steps, Tooltip, Tree, Typography, message } from 'antd';
 import type { DataNode, EventDataNode } from 'antd/es/tree';
 import {
   ApiOutlined,
@@ -36,10 +36,10 @@ function buildTreeData(project: ReturnType<typeof useProjectStore.getState>['pro
         children: channel.devices.map(device => ({
           key: `device:${device.id}:${channel.id}`,
           title: (
-            <Space size={6}>
-              <span>{device.name}</span>
-              {device.tags.length > 0 && <Badge count={device.tags.length} size="small" />}
-            </Space>
+            <span className="tree-node-title">
+              <span className="tree-node-label">{device.name}</span>
+              {device.tags.length > 0 && <Badge className="tree-node-badge" count={device.tags.length} size="small" />}
+            </span>
           ),
           icon: <HddOutlined style={{ color: '#a78bfa' }} />,
           children: device.tags.map(tag => ({

@@ -1,0 +1,242 @@
+name: Release Installer
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Application version used for manual releases"
+        required: false
+        default: "0.1.0"
+      dbi_package_version:
+        description: "DBI.Core/DBI.Runtime/DBI.Drivers package version"
+        required: false
+        default: "0.1.0"
+      publish_release:
+        description: "Create or update a GitHub Release"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-installer:
+    name: Build Windows installer
+    runs-on: windows-latest
+    env:
+      DBI_NUGET_SOURCE: ${{ secrets.DBI_NUGET_SOURCE }}
+      DBI_NUGET_USERNAME: ${{ secrets.DBI_NUGET_USERNAME }}
+      DBI_NUGET_TOKEN: ${{ secrets.DBI_NUGET_TOKEN }}
+      RELEASE_REPOSITORY: ${{ secrets.RELEASE_REPOSITORY }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Resolve build version
+        shell: pwsh
+        run: |
+          $ref = "${{ github.ref }}"
+          $eventName = "${{ github.event_name }}"
+
+          if ($ref.StartsWith("refs/tags/v")) {
+            $version = $ref.Substring("refs/tags/v".Length)
+            $releaseTag = "v$version"
+          } elseif ($eventName -eq "workflow_dispatch" -and -not [string]::IsNullOrWhiteSpace("${{ inputs.version }}")) {
+            $version = "${{ inputs.version }}"
+            $releaseTag = "v$version"
+          } else {
+            $version = "0.1.$env:GITHUB_RUN_NUMBER"
+            $releaseTag = "v$version"
+          }
+
+          $dbiPackageVersion = "${{ inputs.dbi_package_version }}"
+          if ([string]::IsNullOrWhiteSpace($dbiPackageVersion)) {
+            $dbiPackageVersion = "0.1.0"
+          }
+
+          "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "RELEASE_TAG=$releaseTag" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "DBI_PACKAGE_VERSION=$dbiPackageVersion" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22.x"
+          cache: npm
+          cache-dependency-path: src/DBI.DataRelay.WebUI/package-lock.json
+
+      - name: Configure private DBI NuGet feed
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:DBI_NUGET_SOURCE)) {
+            Write-Host "No DBI_NUGET_SOURCE secret configured; using default NuGet sources."
+            exit 0
+          }
+
+          $sources = dotnet nuget list source
+          if ($sources -match "dbi-private") {
+            dotnet nuget remove source dbi-private
+          }
+
+          $arguments = @("nuget", "add", "source", $env:DBI_NUGET_SOURCE, "--name", "dbi-private")
+          if (-not [string]::IsNullOrWhiteSpace($env:DBI_NUGET_TOKEN)) {
+            $username = $env:DBI_NUGET_USERNAME
+            if ([string]::IsNullOrWhiteSpace($username)) {
+              $username = "${{ github.actor }}"
+            }
+
+            $arguments += @(
+              "--username", $username,
+              "--password", $env:DBI_NUGET_TOKEN,
+              "--store-password-in-clear-text"
+            )
+          }
+
+          & dotnet @arguments
+
+      - name: Install Web UI dependencies
+        working-directory: src/DBI.DataRelay.WebUI
+        shell: pwsh
+        run: npm.cmd ci
+
+      - name: Typecheck Web UI
+        working-directory: src/DBI.DataRelay.WebUI
+        shell: pwsh
+        run: .\node_modules\.bin\tsc.cmd --noEmit
+
+      - name: Build Web UI assets
+        working-directory: src/DBI.DataRelay.WebUI
+        shell: pwsh
+        run: npm.cmd run build
+
+      - name: Restore .NET projects
+        shell: pwsh
+        run: dotnet restore DBI.DataRelay.sln --runtime win-x64 -p:DbiPackageVersion=$env:DBI_PACKAGE_VERSION
+
+      - name: Build .NET projects
+        shell: pwsh
+        run: dotnet build DBI.DataRelay.sln --configuration Release --no-restore -p:DbiPackageVersion=$env:DBI_PACKAGE_VERSION -p:Version=$env:APP_VERSION
+
+      - name: Publish application payload
+        shell: pwsh
+        run: |
+          $publishDir = Join-Path $pwd "artifacts\app"
+          New-Item -ItemType Directory -Path $publishDir -Force | Out-Null
+
+          dotnet publish src\DBI.DataRelay\DBI.DataRelay.csproj `
+            --configuration Release `
+            --runtime win-x64 `
+            --self-contained true `
+            --no-restore `
+            --output $publishDir `
+            -p:DbiPackageVersion=$env:DBI_PACKAGE_VERSION `
+            -p:Version=$env:APP_VERSION `
+            -p:PublishSingleFile=false
+
+          dotnet publish src\DBI.DataRelay.Tray\DBI.DataRelay.Tray.csproj `
+            --configuration Release `
+            --runtime win-x64 `
+            --self-contained true `
+            --no-restore `
+            --output $publishDir `
+            -p:Version=$env:APP_VERSION `
+            -p:PublishSingleFile=false
+
+          $requiredFiles = @(
+            "DBI.DataRelay.exe",
+            "DBI.DataRelay.Tray.exe",
+            "wwwroot\index.html"
+          )
+
+          foreach ($file in $requiredFiles) {
+            $path = Join-Path $publishDir $file
+            if (-not (Test-Path $path)) {
+              throw "Missing expected publish output: $path"
+            }
+          }
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $sourceDir = (Resolve-Path "artifacts\app").Path
+          $outputDir = Join-Path $pwd "artifacts\installer"
+          New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
+
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup compiler not found at $iscc"
+          }
+
+          & $iscc "installer\DBI.DataRelay.iss" `
+            "/DAppVersion=$env:APP_VERSION" `
+            "/DSourceDir=$sourceDir" `
+            "/DOutputDir=$outputDir"
+
+          $installer = Join-Path $outputDir "DBI.DataRelay-Setup-$env:APP_VERSION.exe"
+          if (-not (Test-Path $installer)) {
+            throw "Installer was not created: $installer"
+          }
+
+          $hash = Get-FileHash $installer -Algorithm SHA256
+          "$($hash.Hash)  $(Split-Path $installer -Leaf)" | Out-File -FilePath "$installer.sha256.txt" -Encoding ascii
+          "INSTALLER_PATH=$installer" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "CHECKSUM_PATH=$installer.sha256.txt" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: DBI.DataRelay-Setup-${{ env.APP_VERSION }}
+          path: |
+            artifacts/installer/*.exe
+            artifacts/installer/*.sha256.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_GITHUB_TOKEN != '' && secrets.RELEASE_GITHUB_TOKEN || github.token }}
+        run: |
+          $repoArgs = @()
+          if (-not [string]::IsNullOrWhiteSpace($env:RELEASE_REPOSITORY)) {
+            $repoArgs = @("--repo", $env:RELEASE_REPOSITORY)
+          }
+
+          $assets = @($env:INSTALLER_PATH, $env:CHECKSUM_PATH)
+          gh release view $env:RELEASE_TAG @repoArgs *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:RELEASE_TAG @assets --clobber @repoArgs
+          } else {
+            $createArgs = @(
+              "release", "create", $env:RELEASE_TAG
+            ) + $assets + $repoArgs + @(
+              "--title", "DBI DataRelay $env:APP_VERSION",
+              "--notes", "Windows installer for DBI DataRelay. Source code is intentionally not included in the installer release."
+            )
+
+            if ([string]::IsNullOrWhiteSpace($env:RELEASE_REPOSITORY)) {
+              $createArgs += @("--target", $env:GITHUB_SHA)
+            }
+
+            gh @createArgs
+          }

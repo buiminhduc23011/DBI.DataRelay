@@ -401,15 +401,64 @@ body {
   color: var(--text-primary);
 }
 
+.dbi-tree .ant-tree-treenode {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.dbi-tree .ant-tree-indent,
+.dbi-tree .ant-tree-switcher {
+  flex: 0 0 auto;
+}
+
 .dbi-tree .ant-tree-node-content-wrapper {
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  flex: 1 1 auto;
+}
+
+.dbi-tree .ant-tree-node-content-wrapper .ant-tree-iconEle {
+  width: 24px;
+  min-width: 24px;
+  flex: 0 0 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .dbi-tree .ant-tree-title {
+  display: block;
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.dbi-tree .tree-node-title {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.dbi-tree .tree-node-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dbi-tree .tree-node-badge {
+  flex: 0 0 auto;
 }
 
 .tag-list-shell {
